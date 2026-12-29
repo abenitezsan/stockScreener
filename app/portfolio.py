@@ -14,13 +14,14 @@ from datetime import date, timedelta
 from decimal import Decimal
 from itertools import pairwise
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app import heytrade
 from app.config import get_settings, today
 from app.jobs import latest_fx
 from app.models import (
+    AiNote,
     Contribution,
     CostAdjustment,
     DcaPlan,
@@ -34,6 +35,7 @@ from app.models import (
     Security,
     Transaction,
     Valuation,
+    WatchlistItem,
 )
 from app.providers import get_provider
 from app.providers.yahoo import price_divisor
@@ -824,23 +826,82 @@ def process_pending(session: Session, user_id: int, isin: str | None = None) -> 
     return results
 
 
+def _has_market_data(session: Session, security: Security) -> bool:
+    """Falso si Yahoo nunca ha dado datos del valor: casi siempre, un ticker mal escrito."""
+    return security.price_currency is not None or session.get(Quote, security.id) is not None
+
+
+def unknown_tickers(session: Session, user_id: int) -> list[Security]:
+    """Valores con ISIN y sin datos de mercado en los que el usuario tiene movimientos."""
+    used = select(Transaction.security_id).where(Transaction.user_id == user_id)
+    paid = select(DividendPayment.security_id).where(DividendPayment.user_id == user_id)
+    query = select(Security).where(
+        Security.isin.is_not(None), or_(Security.id.in_(used), Security.id.in_(paid))
+    )
+    return [
+        s
+        for s in session.scalars(query.order_by(Security.symbol))
+        if not _has_market_data(session, s)
+    ]
+
+
+def _check_ticker(symbol: str) -> None:
+    """Falla si Yahoo no tiene cotización del ticker."""
+    try:
+        known = any(q.price for q in get_provider().get_quotes([symbol]))
+    except Exception:
+        log.exception("No se pudo comprobar el ticker %s", symbol)
+        known = False
+    if not known:
+        raise PortfolioError(
+            f"Yahoo no da datos de «{symbol}». Revisa el ticker (¿una letra O por un cero?) o "
+            "inténtalo más tarde"
+        )
+
+
+def _move_movements(session: Session, old: Security, new: Security) -> None:
+    """Pasa a `new` todo lo guardado en `old`, un ticker erróneo, y lo retira del universo.
+
+    Vale para todos los usuarios: el ISIN es común y nadie puede tener acciones de un ticker que
+    no existe.
+    """
+    for model in (Transaction, DividendPayment, CostAdjustment, AiNote):
+        session.execute(update(model).where(model.security_id == old.id).values(security_id=new.id))
+    following = set(
+        session.scalars(select(WatchlistItem.user_id).where(WatchlistItem.security_id == new.id))
+    )
+    for item in session.scalars(select(WatchlistItem).where(WatchlistItem.security_id == old.id)):
+        if item.user_id in following:
+            session.delete(item)
+        else:
+            item.security_id = new.id
+    old.isin, old.universes, old.active = None, [], False
+
+
 def assign_isin(session: Session, isin: str, symbol: str) -> Security:
-    """Enlaza un ISIN con un ticker de Yahoo; si el valor no existe, lo da de alta."""
+    """Enlaza un ISIN con un ticker de Yahoo; si el valor no existe, lo da de alta.
+
+    Si el ISIN estaba en un ticker sin datos (mal escrito), sus movimientos pasan al nuevo.
+    """
     from app import universe
 
     isin, symbol = isin.strip().upper(), symbol.strip().upper()
     if not heytrade.ISIN_RE.match(isin) or not SYMBOL_RE.match(symbol):
         raise PortfolioError("ISIN o ticker no válidos")
     owner = session.scalar(select(Security).where(Security.isin == isin))
-    if owner and owner.symbol != symbol:
+    if owner and owner.symbol != symbol and _has_market_data(session, owner):
         raise PortfolioError(f"El ISIN ya está asignado a {owner.symbol}")
     security = session.scalar(select(Security).where(Security.symbol == symbol))
+    if security is None or not _has_market_data(session, security):
+        _check_ticker(symbol)
     if security is None:
         universe.upsert_universe(session, universe.MANUAL, [symbol])
         security = session.scalar(select(Security).where(Security.symbol == symbol))
     elif not security.active or universe.MANUAL not in (security.universes or []):
         security.universes = [*(security.universes or []), universe.MANUAL]
         security.active = True
+    if owner and owner.id != security.id:
+        _move_movements(session, owner, security)
     security.isin = isin
     session.commit()
     return security

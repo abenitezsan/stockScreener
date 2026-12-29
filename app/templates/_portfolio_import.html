@@ -1,3 +1,17 @@
+{% if unknown_tickers %}
+<article class="alert-hard" role="note">
+  <header>Tickers sin datos en Yahoo</header>
+  <p>Tienes operaciones o dividendos en estos tickers, pero Yahoo no da datos de ellos: puede que estén mal escritos. Indica el correcto y todo lo guardado pasará a ese valor.</p>
+  {% for s in unknown_tickers %}
+  <form method="post" action="{{ ROOT }}/portfolio/isin" class="inline">
+    <span><strong>{{ s.symbol }}</strong> ({{ s.isin }})</span>
+    <input type="hidden" name="isin" value="{{ s.isin }}">
+    <input type="text" name="symbol" aria-label="Ticker correcto de {{ s.isin }}" placeholder="Ticker correcto" required maxlength="32" pattern="[A-Za-z0-9.\-^=]+">
+    <button type="submit">Corregir</button>
+  </form>
+  {% endfor %}
+</article>
+{% endif %}
 {% if pending %}
 <article class="alert-hard" role="note">
   <header>Documentos pendientes de ticker</header>

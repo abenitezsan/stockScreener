@@ -370,6 +370,93 @@ def test_bonus_shares_not_counted_twice(client, monkeypatch):
             s.commit()
 
 
+def test_fix_mistyped_ticker(client, monkeypatch):
+    """Caso real: «0» (cero) en vez de «O» deja el cobro en otro valor y el pago, pendiente."""
+    from datetime import timedelta
+
+    from sqlalchemy import select
+
+    from app.config import today
+    from app.models import DividendEvent, DividendPayment, Security, WatchlistItem
+    from tests.fake_provider import FakeProvider
+
+    monkeypatch.setattr(portfolio, "get_provider", FakeProvider)
+    user = _user(client, "ticker@example.com")
+    isin, now = "US0000000002", today()
+    with _db() as s:
+        aaa = _sec(s, "AAA")
+        previous = aaa.isin
+        aaa_id = aaa.id
+        event = DividendEvent(security_id=aaa.id, ex_date=now - timedelta(days=3), amount=0.5)
+        wrong = Security(symbol="AA4", isin=isin, region="US", universes=["manual"])
+        s.add_all([event, wrong])
+        portfolio.add_transaction(
+            s,
+            user.id,
+            aaa,
+            kind="buy",
+            trade_date=date(2026, 1, 5),
+            quantity=D(42),
+            total_eur=D(1900),
+        )
+        s.add_all([WatchlistItem(user_id=user.id, security_id=x) for x in (aaa.id, wrong.id)])
+        portfolio.add_received_dividend(
+            s,
+            user.id,
+            wrong,
+            pay_date=now,
+            ex_date=event.ex_date,
+            shares=D(42),
+            gross=D(21),
+            currency="USD",
+            source="pdf",
+        )
+        event_id, wrong_id = event.id, wrong.id
+
+        def pending():
+            s.expire_all()
+            proj = portfolio.project_dividends(s, portfolio.positions(s, user.id))
+            cal = portfolio.dividend_calendar(s, user.id, proj)
+            return [
+                i
+                for m in cal.months
+                for i in m.items
+                if not i.paid and i.ex_date == now - timedelta(days=3)
+            ]
+
+        try:
+            assert len(pending()) == 1  # cobrado en AA4 y a la vez pendiente en AAA
+            page = client.get("/portfolio?tab=importar").text
+            assert "Tickers sin datos en Yahoo" in page and "AA4" in page
+
+            # Un ticker que Yahoo no conoce no se acepta, y no cambia nada
+            bad = client.post("/portfolio/isin", data={"isin": isin, "symbol": "AA5"})
+            assert bad.status_code == 400 and "Yahoo no da datos" in bad.text
+            s.expire_all()
+            assert _sec(s, "AA5") is None and s.get(Security, wrong_id).isin == isin
+
+            ok = client.post("/portfolio/isin", data={"isin": isin, "symbol": "aaa"})
+            assert ok.status_code == 200 and "han pasado a AAA" in ok.text
+            assert "Tickers sin datos en Yahoo" not in ok.text
+            assert pending() == []
+            pays = s.scalars(select(DividendPayment).where(DividendPayment.user_id == user.id))
+            assert [p.security_id for p in pays] == [aaa_id]
+            follows = s.scalars(select(WatchlistItem).where(WatchlistItem.user_id == user.id))
+            assert [w.security_id for w in follows] == [aaa_id]
+            old = s.get(Security, wrong_id)
+            assert old.isin is None and not old.active
+            assert portfolio.find_security(s, isin).symbol == "AAA"
+
+            # Un ISIN de un valor con datos no se puede mover
+            taken = client.post("/portfolio/isin", data={"isin": isin, "symbol": "DDD"})
+            assert taken.status_code == 400 and "ya está asignado a AAA" in taken.text
+        finally:
+            s.rollback()
+            s.delete(s.get(DividendEvent, event_id))
+            s.get(Security, aaa_id).isin = previous
+            s.commit()
+
+
 def test_pages_and_forms(client):
     _user(client, "web@example.com")
     r = client.post(

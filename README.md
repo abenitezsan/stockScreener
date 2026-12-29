@@ -40,7 +40,9 @@ usa la última cotización y el último tipo de cambio (USD, GBP y demás se pas
     «Confirmación del abono» y «Confirmación del evento financiero» (Equiparación). Se leen con `app/heytrade.py` (plantillas fijas, campos por
     etiqueta) y los repetidos se ignoran (hash del PDF y comparación por contenido). Si el ISIN no
     corresponde a ningún valor, se pide el ticker de Yahoo una vez (si el valor no está en el
-    universo, se da de alta y se descargan sus datos en segundo plano).
+    universo, se comprueba que Yahoo lo conoce, se da de alta y se descargan sus datos en segundo
+    plano). Si un ISIN quedó en un ticker sin datos (mal escrito), *Añadir e importar* avisa y deja
+    corregirlo: sus operaciones y dividendos pasan al ticker correcto.
   - **Importar posiciones:** `ticker o ISIN; acciones; coste medio en €; dividendos cobrados en €`
     (el último dato es opcional), una por línea, como una compra a la fecha indicada (no repitas
     luego operaciones anteriores a esa fecha). Los dividendos ya cobrados cuentan en el total
