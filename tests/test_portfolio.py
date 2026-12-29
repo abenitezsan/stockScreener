@@ -230,6 +230,146 @@ def test_record_pdf_flow(client, monkeypatch):
         assert pos.dividends_net_eur == pytest.approx(D("10.56") * D(str(pos.fx)), abs=D("0.01"))
 
 
+def test_parse_equiparacion():
+    doc = heytrade.parse_event(text("equiparacion.txt"))
+    assert (doc.isin, doc.origin_isin) == ("ES0184262212", "ES0184262063")
+    assert (doc.quantity, doc.delivery_date) == (D(1), date(2026, 12, 23))
+    with pytest.raises(heytrade.ParseError, match="aún no admitido"):
+        heytrade.parse_event(text("equiparacion.txt").replace("Equiparación", "Canje"))
+    with pytest.raises(heytrade.ParseError, match="1 a 1"):
+        heytrade.parse_event(
+            text("equiparacion.txt").replace("a recibir                    1", "a recibir  2")
+        )
+
+
+def test_bonus_shares_from_pdf(client, monkeypatch):
+    from sqlalchemy import select
+
+    from app.models import DividendEvent, DividendPayment, PriceHistory, Transaction
+
+    user = _user(client, "liberadas@example.com")
+    doc = heytrade.parse_event(text("equiparacion.txt"))
+    doc.external_id = "equiparacion"
+    doc.delivery_date = date(2026, 3, 1)
+    monkeypatch.setattr(heytrade, "parse_pdf", lambda data: doc)
+    asked, closes = [], [(date(2026, 2, 27), 53.9)]
+
+    class Provider:
+        def get_close(self, symbol, day):
+            asked.append((symbol, day))
+            return closes[0]  # IndexError si está vacía: el proveedor falla
+
+    monkeypatch.setattr(portfolio, "get_provider", Provider)
+    with _db() as s:
+        bbb = _sec(s, "BBB.MC")
+        previous, bbb.isin = bbb.isin, doc.isin
+        event = DividendEvent(security_id=bbb.id, ex_date=date(2026, 2, 27), amount=1.434)
+        s.add(event)
+        s.commit()
+        event_id = event.id
+        try:
+            r = portfolio.record_pdf(s, user.id, "e.pdf", b"x")
+            assert r.status == "error" and "Falta importar" in r.message
+            portfolio.add_transaction(
+                s,
+                user.id,
+                bbb,
+                kind="buy",
+                trade_date=date(2026, 1, 5),
+                quantity=D(38),
+                total_eur=D("2042.12"),
+            )
+            assert portfolio.record_pdf(s, user.id, "e.pdf", b"x").status == "ok"
+            assert portfolio.record_pdf(s, user.id, "e.pdf", b"x").status == "duplicate"
+            (pos,) = portfolio.positions(s, user.id)
+            # Al precio del día de entrega: es coste y a la vez dividendo, sin retención
+            assert asked == [("BBB.MC", date(2026, 3, 1))]
+            assert pos.shares == 39 and pos.cost_eur == D("2096.02")
+            assert pos.dividends_gross_eur == pos.dividends_net_eur == D("53.90")
+            assert pos.tax_avg_cost_eur == pytest.approx(2042.12 / 39)
+            assert portfolio.tax_summary(s, user.id) == []
+            (year,) = portfolio.tax_summary(s, user.id, in_kind=True)
+            assert year.gross_eur == pytest.approx(53.90)
+            assert "Acciones liberadas" in client.get("/portfolio?tab=operaciones").text
+            assert "Coste medio fiscal" in client.get("/portfolio?tab=fiscal").text
+            assert client.get("/portfolio?tab=dividendos").status_code == 200
+
+            # El valor estimado se corrige en los dos sitios a la vez
+            tx = s.scalar(select(Transaction).where(Transaction.kind == "bonus"))
+            url = f"/portfolio/transactions/{tx.id}"
+            assert client.post(f"{url}/value", data={"value": "-1"}).status_code == 400
+            r = client.post(f"{url}/value", data={"value": "53,80"}, follow_redirects=False)
+            assert r.status_code == 303
+            s.expire_all()
+            (pos,) = portfolio.positions(s, user.id)
+            assert pos.cost_eur == D("2095.92") and pos.dividends_gross_eur == D("53.80")
+
+            # Borrar las acciones borra su dividendo, que no se puede borrar por separado
+            pay = s.scalar(select(DividendPayment).where(DividendPayment.source == "scrip"))
+            assert client.post(f"/portfolio/dividends/{pay.id}/delete").status_code == 400
+            assert client.post(f"{url}/delete", follow_redirects=False).status_code == 303
+            s.expire_all()
+            (pos,) = portfolio.positions(s, user.id)
+            assert pos.shares == 38 and pos.dividends_gross_eur == 0
+            s.expunge_all()
+            bbb = _sec(s, "BBB.MC")
+
+            # Si el proveedor falla se usa el último cierre semanal anterior, y se avisa
+            closes.clear()
+            s.merge(PriceHistory(security_id=bbb.id, day=date(2026, 2, 27), close=50))
+            s.commit()
+            r = portfolio.record_pdf(s, user.id, "e.pdf", b"x")
+            assert r.status == "ok" and "cierre semanal del 27/02/2026" in r.message
+            (pos,) = portfolio.positions(s, user.id)
+            assert pos.shares == 39 and pos.dividends_gross_eur == 50
+            # Se pueden vender como cualquier otra acción
+            portfolio.add_transaction(
+                s,
+                user.id,
+                bbb,
+                kind="sell",
+                trade_date=date(2026, 4, 1),
+                quantity=D(39),
+                total_eur=D(2100),
+            )
+            assert portfolio.held_security_ids(s, user.id) == set()
+        finally:
+            event = s.get(DividendEvent, event_id)
+            if event is not None:
+                s.delete(event)
+            bbb.isin = previous
+            s.commit()
+
+
+def test_bonus_shares_not_counted_twice(client, monkeypatch):
+    """Si las acciones nuevas ya están en cartera con su ISIN provisional, no se suman otra vez."""
+    user = _user(client, "provisional@example.com")
+    doc = heytrade.parse_event(text("equiparacion.txt"))
+    doc.delivery_date = date(2026, 3, 1)
+    monkeypatch.setattr(heytrade, "parse_pdf", lambda data: doc)
+    with _db() as s:
+        aaa, bbb = _sec(s, "AAA"), _sec(s, "BBB.MC")
+        previous = aaa.isin, bbb.isin
+        aaa.isin, bbb.isin = doc.origin_isin, doc.isin
+        s.commit()
+        try:
+            for sec in (aaa, bbb):
+                portfolio.add_transaction(
+                    s,
+                    user.id,
+                    sec,
+                    kind="buy",
+                    trade_date=date(2026, 1, 5),
+                    quantity=D(1),
+                    total_eur=D(10),
+                )
+            r = portfolio.record_pdf(s, user.id, "e.pdf", b"x")
+            assert r.status == "error" and "ya están en tu cartera" in r.message
+        finally:
+            aaa.isin, bbb.isin = previous
+            s.commit()
+
+
 def test_pages_and_forms(client):
     _user(client, "web@example.com")
     r = client.post(

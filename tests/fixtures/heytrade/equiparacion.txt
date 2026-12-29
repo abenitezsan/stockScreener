@@ -1,0 +1,33 @@
+HeyTrade opera a través de Beka Digital SL      ,
+agente de Beka Finance SV SA, entidad
+registrada en la CNMV con el número 36.
+
+Confirmación del evento financiero
+
+Número de cliente                             00000000-0000-0000-0000-000000000000
+
+Número de cartera                             00000000-0000-0000-0000-000000000000
+
+Indicador de operación                        Equiparación
+
+Código ISIN                                   ES0184262063
+
+Nombre del valor                              Viscofan SA (NEW)
+
+Divisa importe                                EUR
+
+Abono de títulos
+
+Ratio unitario                                1 a 1
+
+Fecha ex-date                                 23/12/2026
+
+Fecha de entrega                              23/12/2026
+
+Títulos de instrumento origen                 1
+
+Identificación del instrumento Destino        ES0184262212
+
+Descripción del instrumento Destino           Viscofan SA
+
+Total de títulos a recibir                    1

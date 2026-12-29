@@ -27,6 +27,22 @@ def test_get_quotes_bulk(monkeypatch):
     assert "MISSING" not in quotes
 
 
+def test_get_close_of_a_day(monkeypatch):
+    idx = pd.to_datetime(["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24"])
+    cols = pd.MultiIndex.from_product([["VIS.MC"], ["Close"]])
+    df = pd.DataFrame([[53.0], [53.5], [53.9], [54.2]], index=idx, columns=cols)
+    calls = []
+    monkeypatch.setattr(yahoo.yf, "download", lambda *a, **k: calls.append(k) or df)
+
+    provider = YahooProvider()
+    assert provider.get_close("VIS.MC", date(2026, 12, 23)) == (date(2026, 12, 23), 53.9)
+    assert calls[0]["end"] == date(2026, 12, 24) and calls[0]["auto_adjust"] is False
+    # Sin sesión ese día: el último cierre anterior
+    assert provider.get_close("VIS.MC", date(2026, 12, 27)) == (date(2026, 12, 24), 54.2)
+    assert provider.get_close("VIS.MC", date(2026, 12, 1)) is None
+    assert provider.get_close("MISSING", date(2026, 12, 23)) is None
+
+
 class FakeTicker:
     def __init__(self, info, income=None, cashflow=None):
         self.info = info

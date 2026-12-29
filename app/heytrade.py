@@ -10,6 +10,8 @@ Plantillas vistas hasta ahora:
 - «Confirmación del abono de Dividendo Nacional» (retención solo en España).
   Los dividendos extranjeros se suponen con etiquetas de retención «en origen»/«en destino»;
   el abono con cambio (retención en destino y neto en EUR) ya tiene ejemplo real.
+- «Confirmación del evento financiero» de tipo Equiparación: las acciones nuevas de un dividendo
+  en acciones, con ISIN provisional, pasan a ser acciones ordinarias (ISIN destino).
 """
 
 import hashlib
@@ -59,6 +61,19 @@ class DividendDoc:
     net: Decimal  # neto abonado, en `currency`
     fx_rate: Decimal | None  # EUR por unidad de `currency`; None si el PDF no lo indica
     net_base: Decimal | None  # neto abonado en EUR
+    external_id: str = ""
+
+
+@dataclass(slots=True)
+class BonusDoc:
+    """Acciones liberadas (dividendo cobrado en acciones) ya equiparadas a las ordinarias."""
+
+    isin: str  # el definitivo (instrumento destino)
+    name: str
+    origin_isin: str  # el provisional de las acciones nuevas
+    delivery_date: date
+    quantity: Decimal
+    currency: str
     external_id: str = ""
 
 
@@ -129,8 +144,8 @@ def _need(f: dict[str, str], label: str) -> str:
         raise ParseError(f"Falta el campo «{label}»") from None
 
 
-def _isin(f: dict[str, str]) -> str:
-    isin = _need(f, "Código ISIN").upper()
+def _isin(f: dict[str, str], label: str = "Código ISIN") -> str:
+    isin = _need(f, label).upper()
     if not ISIN_RE.match(isin):
         raise ParseError(f"ISIN no válido: {isin!r}")
     return isin
@@ -285,15 +300,39 @@ def parse_dividend(text: str) -> DividendDoc:
     )
 
 
-def parse_pdf(data: bytes) -> TradeDoc | DividendDoc:
+def parse_event(text: str) -> BonusDoc:
+    """Evento financiero. Solo se admite la equiparación 1 a 1: otros eventos (asignación de
+    derechos, canjes, splits...) tienen otro efecto en la cartera y sumarlos la descuadraría."""
+    f = fields(text)
+    kind = _need(f, "Indicador de operación")
+    if kind.lower() != "equiparación":
+        raise ParseError(f"Evento financiero aún no admitido: «{kind}»")
+    quantity = _positive(
+        parse_number(_need(f, "Total de títulos a recibir")), "Total de títulos a recibir"
+    )
+    if parse_number(_need(f, "Títulos de instrumento origen")) != quantity:
+        raise ParseError("Equiparación con un ratio distinto de 1 a 1: no admitida")
+    return BonusDoc(
+        isin=_isin(f, "Identificación del instrumento Destino"),
+        name=f.get("descripción del instrumento destino", ""),
+        origin_isin=_isin(f),
+        delivery_date=_date(_need(f, "Fecha de entrega")),
+        quantity=quantity,
+        currency=_need(f, "Divisa importe").upper(),
+    )
+
+
+def parse_pdf(data: bytes) -> TradeDoc | DividendDoc | BonusDoc:
     """Lee un PDF de HeyTrade. `external_id` es el hash del fichero (idempotencia al reenviar)."""
     text = pdf_text(data)
     lowered = text.lower()
     if "confirmación de operación" in lowered:
-        doc: TradeDoc | DividendDoc = parse_trade(text)
+        doc: TradeDoc | DividendDoc | BonusDoc = parse_trade(text)
     elif "confirmación del abono" in lowered:
         doc = parse_dividend(text)
+    elif "confirmación del evento financiero" in lowered:
+        doc = parse_event(text)
     else:
-        raise ParseError("Plantilla desconocida: ni operación ni abono de dividendo")
+        raise ParseError("Plantilla desconocida: ni operación, ni dividendo, ni evento financiero")
     doc.external_id = hashlib.sha256(data).hexdigest()
     return doc

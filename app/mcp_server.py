@@ -63,6 +63,7 @@ debajo del precio justo), `cara` (por encima) o `sin_datos`.
 - Es información para el propio inversor, no una recomendación profesional.
 """
 
+TX_KINDS = {"buy": "compra", "sell": "venta", "bonus": "acciones_liberadas"}
 SIGNALS = {"green": "compra", "yellow": "vigilar", "red": "cara", "none": "sin_datos"}
 SIGNAL_IN = {v: k for k, v in SIGNALS.items()}
 
@@ -438,6 +439,8 @@ def _position(p: portfolio.Position, total_value: float | None = None) -> dict:
         "acciones": num(p.shares, 6),
         "coste_medio_eur": num(p.avg_cost_eur, 4),
         "coste_eur": num(p.cost_eur),
+        # Solo si hay acciones liberadas: en el IRPF tienen coste 0 y bajan el coste medio
+        "coste_medio_fiscal_eur": num(p.tax_avg_cost_eur, 4) if p.untaxed_cost_eur else None,
         "precio": num(p.price, 4),
         "cambio_eur_por_unidad": num(p.fx, 6),
         "valor_eur": num(p.value_eur),
@@ -536,7 +539,7 @@ def _alloc(pairs: list[tuple[str, float]]) -> list[dict]:
 def tool_dividendos_cartera(session: Session, user: User, args: dict) -> dict:
     rows = portfolio.positions(session, user.id)
     proj = portfolio.project_dividends(session, rows)
-    received = portfolio.tax_summary(session, user.id)
+    received = portfolio.tax_summary(session, user.id, in_kind=True)
     return {
         "proyeccion_12_meses": {
             "total_bruto_eur": num(proj.total_eur),
@@ -641,7 +644,7 @@ def tool_operaciones(session: Session, user: User, args: dict) -> dict:
         "operaciones": [
             {
                 "fecha": day(t.trade_date),
-                "tipo": "compra" if t.kind == "buy" else "venta",
+                "tipo": TX_KINDS.get(t.kind, t.kind),
                 "ticker": s.symbol,
                 "acciones": num(t.quantity, 6),
                 "precio": num(t.price, 4),

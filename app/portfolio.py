@@ -6,6 +6,7 @@ con el tipo de cambio y las comisiones del bróker). Los precios de mercado se c
 el último tipo de cambio conocido.
 """
 
+import logging
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -28,11 +29,16 @@ from app.models import (
     DividendPayment,
     PendingDocument,
     PortfolioSnapshot,
+    PriceHistory,
     Quote,
     Security,
     Transaction,
     Valuation,
 )
+from app.providers import get_provider
+from app.providers.yahoo import price_divisor
+
+log = logging.getLogger(__name__)
 
 ZERO = Decimal(0)
 SYMBOL_RE = re.compile(r"^[A-Z0-9][A-Z0-9.\-^=]{0,31}$")
@@ -65,7 +71,7 @@ def find_security(session: Session, ident: str) -> Security | None:
 def _simulate(txs: list[Transaction]) -> None:
     shares = ZERO
     for t in sorted(txs, key=lambda t: (t.trade_date, t.id or 0)):
-        shares += t.quantity if t.kind == "buy" else -t.quantity
+        shares += -t.quantity if t.kind == "sell" else t.quantity
         if shares < 0:
             raise PortfolioError(
                 f"Vendes más acciones de las que tenías el {t.trade_date:%d/%m/%Y}. "
@@ -89,11 +95,18 @@ def add_transaction(
     source: str = "manual",
     external_id: str | None = None,
     notes: str | None = None,
+    commit: bool = True,
 ) -> Transaction:
     """Guarda una operación. Falla si es un duplicado o deja la posición en negativo."""
-    if kind not in ("buy", "sell"):
-        raise PortfolioError("La operación debe ser compra o venta")
-    if quantity <= 0 or total_eur <= 0 or fees < 0 or fx_rate <= 0:
+    if kind not in ("buy", "sell", "bonus"):
+        raise PortfolioError("La operación debe ser compra, venta o acciones liberadas")
+    if (
+        quantity <= 0
+        or total_eur < 0
+        or (kind != "bonus" and total_eur == 0)
+        or fees < 0
+        or fx_rate <= 0
+    ):
         raise PortfolioError("Cantidad, importe y tipo de cambio deben ser positivos")
     if trade_date > today() + timedelta(days=1):
         raise PortfolioError("La fecha no puede ser futura")
@@ -138,8 +151,169 @@ def add_transaction(
     )
     _simulate([*existing, tx])
     session.add(tx)
+    if commit:
+        session.commit()
+    return tx
+
+
+def _shares_before(session: Session, user_id: int, security_id: int, day: date) -> Decimal:
+    """Acciones que el usuario tenía al cierre del día anterior a `day`."""
+    total = ZERO
+    for kind, quantity in session.execute(
+        select(Transaction.kind, Transaction.quantity).where(
+            Transaction.user_id == user_id,
+            Transaction.security_id == security_id,
+            Transaction.trade_date < day,
+        )
+    ):
+        total += -quantity if kind == "sell" else quantity
+    return total
+
+
+def delivery_price(session: Session, security: Security, day: date) -> tuple[Decimal, str]:
+    """Precio de la acción (en su divisa) el día en que se entregan las acciones liberadas.
+
+    Se pide el cierre de ese día al proveedor (si no hubo sesión, el último anterior). Si no
+    responde se usa el cierre semanal guardado más reciente y se avisa. Devuelve (precio,
+    explicación); 0 si no hay ningún dato.
+    """
+    try:
+        found = get_provider().get_close(security.symbol, day)
+    except Exception:
+        log.exception("No se pudo obtener el cierre de %s del %s", security.symbol, day)
+        found = None
+    if found and found[1] > 0:
+        when, close = found
+        price = _d(close / price_divisor(security.price_currency)).quantize(Decimal("0.000001"))
+        if when >= today():
+            return price, f"precio del {when:%d/%m/%Y}, con la sesión quizá sin cerrar: revísalo"
+        return price, f"cierre del {when:%d/%m/%Y}"
+    row = session.execute(
+        select(PriceHistory.day, PriceHistory.close)
+        .where(
+            PriceHistory.security_id == security.id,
+            PriceHistory.day <= day,
+            PriceHistory.day >= day - timedelta(days=14),
+        )
+        .order_by(PriceHistory.day.desc())
+        .limit(1)
+    ).first()
+    if row:
+        return _d(row.close).quantize(Decimal("0.000001")), (
+            f"cierre semanal del {row.day:%d/%m/%Y}, porque no se pudo obtener el del "
+            f"{day:%d/%m/%Y}: revísalo"
+        )
+    return ZERO, f"no se pudo obtener el precio del {day:%d/%m/%Y}: ponlo a mano"
+
+
+def add_bonus_shares(
+    session: Session, user_id: int, security: Security, doc: heytrade.BonusDoc
+) -> Transaction:
+    """Dividendo cobrado en acciones por elección: equivale a cobrarlo y reinvertirlo.
+
+    Las acciones entran al precio de mercado del día de entrega y ese mismo valor se apunta como
+    dividendo (`source="scrip"`, sin retención), así que el total return cuadra. En el IRPF no
+    tributan al recibirlas: quedan fuera del resumen fiscal y su coste fiscal es 0 (ver
+    `Position.untaxed_cost_eur`). El valor se puede corregir.
+    """
+    if session.scalar(
+        select(Transaction.id).where(
+            Transaction.user_id == user_id, Transaction.external_id == doc.external_id
+        )
+    ):
+        raise DuplicateError("Este PDF ya estaba cargado")
+    held = held_security_ids(session, user_id)
+    origin = find_security(session, doc.origin_isin)
+    if origin is not None and origin.id in held:
+        # Las acciones nuevas ya están contadas con su ISIN provisional: sumarlas las duplicaría
+        raise PortfolioError(
+            f"las acciones nuevas ({doc.origin_isin}) ya están en tu cartera como {origin.symbol}"
+        )
+    if security.id not in held:
+        raise PortfolioError("no tienes acciones de este valor. ¿Falta importar la posición?")
+    currency = security.currency or doc.currency
+    rate = 1 if currency == get_settings().base_currency else latest_fx(session).get(currency)
+    if rate is None:
+        raise PortfolioError(f"No hay tipo de cambio {currency}→EUR para valorar las acciones")
+    fx_rate = Decimal(str(rate))
+    price, how = delivery_price(session, security, doc.delivery_date)
+    value = (doc.quantity * price).quantize(Decimal("0.01"))
+    # Fecha ex del dividendo al que sustituyen, para que no siga saliendo como pendiente
+    ex_date = session.scalar(
+        select(func.max(DividendEvent.ex_date)).where(
+            DividendEvent.security_id == security.id,
+            DividendEvent.ex_date <= doc.delivery_date,
+            DividendEvent.ex_date >= doc.delivery_date - timedelta(days=MAX_PAY_LAG),
+        )
+    )
+    value_eur = (value * fx_rate).quantize(Decimal("0.01"))
+    tx = add_transaction(
+        session,
+        user_id,
+        security,
+        kind="bonus",
+        trade_date=doc.delivery_date,
+        quantity=doc.quantity,
+        total_eur=value_eur,
+        price=price or None,
+        currency=currency,
+        fx_rate=fx_rate,
+        source="pdf",
+        external_id=doc.external_id,
+        notes=f"Dividendo cobrado en acciones. Valor: {how}",
+        commit=False,
+    )
+    shares = _shares_before(session, user_id, security.id, ex_date or doc.delivery_date)
+    session.add(
+        DividendPayment(
+            user_id=user_id,
+            security_id=security.id,
+            ex_date=ex_date,
+            pay_date=doc.delivery_date,
+            shares=shares,
+            per_share=(value / shares).quantize(Decimal("0.000001")) if shares > 0 else None,
+            currency=currency,
+            gross=value,
+            fx_rate=fx_rate,
+            net_base=value_eur,
+            source="scrip",
+            external_id=doc.external_id,
+            notes="Cobrado en acciones",
+        )
+    )
     session.commit()
     return tx
+
+
+def scrip_payment(session: Session, tx: Transaction) -> DividendPayment | None:
+    """El dividendo en especie que acompaña a unas acciones liberadas (mismo PDF)."""
+    if tx.kind != "bonus" or not tx.external_id:
+        return None
+    return session.scalar(
+        select(DividendPayment).where(
+            DividendPayment.user_id == tx.user_id,
+            DividendPayment.source == "scrip",
+            DividendPayment.external_id == tx.external_id,
+        )
+    )
+
+
+def set_bonus_value(session: Session, tx: Transaction, value_eur: Decimal) -> None:
+    """Corrige el valor (EUR) de unas acciones liberadas: su coste y el dividendo en especie."""
+    if tx.kind != "bonus":
+        raise PortfolioError("Solo se puede cambiar el valor de las acciones liberadas")
+    if value_eur < 0:
+        raise PortfolioError("El valor no puede ser negativo")
+    value = value_eur / tx.fx_rate
+    tx.total_eur = value_eur
+    tx.price = (value / tx.quantity).quantize(Decimal("0.000001")) if value else None
+    tx.notes = "Dividendo cobrado en acciones. Valor puesto a mano"
+    pay = scrip_payment(session, tx)
+    if pay is not None:
+        pay.gross, pay.net_base = value.quantize(Decimal("0.000001")), value_eur
+        if pay.shares:
+            pay.per_share = (value / pay.shares).quantize(Decimal("0.000001"))
+    session.commit()
 
 
 def manual_total_eur(
@@ -520,6 +694,15 @@ def record_pdf(session: Session, user_id: int, filename: str, data: bytes) -> Do
             return DocResult(
                 filename, "ok", f"{what} de {doc.quantity:f} {security.symbol} guardada", doc.isin
             )
+        if isinstance(doc, heytrade.BonusDoc):
+            tx = add_bonus_shares(session, user_id, security, doc)
+            return DocResult(
+                filename,
+                "ok",
+                f"{doc.quantity:f} acciones liberadas de {security.symbol} guardadas, "
+                f"{tx.total_eur:.2f} €. {tx.notes}",
+                doc.isin,
+            )
         add_dividend(session, user_id, security, doc, "pdf")
         return DocResult(
             filename,
@@ -743,6 +926,7 @@ class Position:
     security: Security
     shares: Decimal = ZERO
     cost_eur: Decimal = ZERO  # coste de las acciones que siguen en cartera
+    untaxed_cost_eur: Decimal = ZERO  # parte del coste que en el IRPF es 0 (acciones liberadas)
     invested_eur: Decimal = ZERO  # total comprado
     sold_eur: Decimal = ZERO  # total cobrado en ventas (neto de comisiones)
     realized_eur: Decimal = ZERO
@@ -767,6 +951,13 @@ class Position:
     @property
     def avg_cost_eur(self) -> float | None:
         return float(self.cost_eur / self.shares) if self.shares > 0 else None
+
+    @property
+    def tax_avg_cost_eur(self) -> float | None:
+        """Coste medio a efectos del IRPF: las acciones liberadas reparten el coste, no suman."""
+        if self.shares <= 0:
+            return None
+        return float(max(self.cost_eur - self.untaxed_cost_eur, ZERO) / self.shares)
 
     @property
     def value_eur(self) -> float | None:
@@ -1001,10 +1192,12 @@ def positions(session: Session, user_id: int, include_closed: bool = False) -> l
             continue
         if pos is None:
             pos = by_sec[t.security_id] = Position(session.get(Security, t.security_id))
-        if t.kind == "buy":
+        if t.kind != "sell":
             local = t.quantity * t.price if t.price else t.total_eur / t.fx_rate
             pos.shares += t.quantity
             pos.cost_eur += t.total_eur
+            if t.kind == "bonus":
+                pos.untaxed_cost_eur += t.total_eur
             pos.invested_eur += t.total_eur
             pos.cost_local += local
             pos.cost_fx_eur += local * t.fx_rate
@@ -1016,6 +1209,7 @@ def positions(session: Session, user_id: int, include_closed: bool = False) -> l
             if pos.shares:
                 keep = 1 - t.quantity / pos.shares
                 pos.cost_local *= keep
+                pos.untaxed_cost_eur *= keep
                 pos.cost_fx_eur *= keep
             pos.shares -= t.quantity
             pos.cost_eur -= removed
@@ -1159,7 +1353,10 @@ def _pay_lags(session: Session, security_ids: list[int]) -> dict[int, int]:
     for sec_id, ex_date, pay_date in session.execute(
         select(
             DividendPayment.security_id, DividendPayment.ex_date, DividendPayment.pay_date
-        ).where(DividendPayment.security_id.in_(security_ids), DividendPayment.source != "import")
+        ).where(
+            DividendPayment.security_id.in_(security_ids),
+            DividendPayment.source.not_in(("import", "scrip")),
+        )
     ):
         if ex_date is None:
             ex_date = max((d for d in events[sec_id] if d <= pay_date), default=None)
@@ -1452,13 +1649,17 @@ class TaxYear:
     by_country: dict[str, dict[str, float]] = field(default_factory=dict)
 
 
-def tax_summary(session: Session, user_id: int) -> list[TaxYear]:
-    """Dividendos cobrados por año (de pago) con bruto y retenciones en origen y destino, en EUR."""
+def tax_summary(session: Session, user_id: int, in_kind: bool = False) -> list[TaxYear]:
+    """Dividendos cobrados por año (de pago) con bruto y retenciones en origen y destino, en EUR.
+
+    Los cobrados en acciones no tributan al recibirlos: solo se incluyen con `in_kind`.
+    """
+    skip = ["import"] if in_kind else ["import", "scrip"]
     years: dict[int, TaxYear] = {}
     payments = session.execute(
         select(DividendPayment, Security)
         .join(Security, Security.id == DividendPayment.security_id)
-        .where(DividendPayment.user_id == user_id, DividendPayment.source != "import")
+        .where(DividendPayment.user_id == user_id, DividendPayment.source.not_in(skip))
         .order_by(DividendPayment.pay_date)
     ).all()
     for pay, sec in payments:
@@ -1542,7 +1743,7 @@ def held_security_ids(session: Session, user_id: int | None) -> set[int]:
             Transaction.user_id == user_id
         )
     ):
-        shares[security_id] += quantity if kind == "buy" else -quantity
+        shares[security_id] += -quantity if kind == "sell" else quantity
     return {sid for sid, qty in shares.items() if qty > 0}
 
 

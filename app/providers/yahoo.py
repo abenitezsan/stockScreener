@@ -7,7 +7,7 @@ Sufijos de Yahoo para los mercados de HeyTrade: .MC Madrid, .DE Xetra, .PA Parí
 
 import logging
 import math
-from datetime import UTC, date
+from datetime import UTC, date, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -192,6 +192,23 @@ class YahooProvider:
                 )
             )
         return result
+
+    def get_close(self, symbol: str, day: date) -> tuple[date, float] | None:
+        """Cierre diario de una fecha, ajustado por splits pero no por dividendos."""
+        df = yf.download(
+            [symbol],
+            start=day - timedelta(days=7),
+            end=day + timedelta(days=1),  # `end` no se incluye
+            interval="1d",
+            group_by="ticker",
+            auto_adjust=False,
+            progress=False,
+        )
+        data = _columns(df, symbol)
+        if data is None:
+            return None
+        closes = [(ts.date(), float(v)) for ts, v in data["Close"].dropna().items()]
+        return max((c for c in closes if c[0] <= day), default=None)
 
     def get_profile(self, symbol: str) -> ProfileData:
         info = yf.Ticker(symbol).info or {}

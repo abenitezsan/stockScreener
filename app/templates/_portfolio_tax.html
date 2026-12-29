@@ -25,3 +25,13 @@
 </section>
 {% else %}<p>Aún no hay dividendos cobrados con fecha.</p>{% endfor %}
 {% if imported_dividends %}<p class="muted"><small>No incluye {{ imported_dividends | fmt('eur') }} importados con la posición: no se conoce su año ni sus retenciones.</small></p>{% endif %}
+{% if untaxed %}
+<h4>Acciones recibidas como dividendo</h4>
+<p class="muted">No tributan al recibirlas: el impuesto se aplaza hasta que vendas. A efectos del IRPF tienen coste 0 € y tu coste se reparte entre todas las acciones, así que la ganancia fiscal al vender será mayor que la que ves en Posiciones. Coste medio orientativo (Hacienda aplica FIFO).</p>
+<div class="scroll-x"><table class="striped">
+  <thead><tr><th>Valor</th><th class="num">Acciones</th><th class="num">Valor recibido sin tributar</th><th class="num">Coste medio</th><th class="num">Coste medio fiscal</th></tr></thead>
+  <tbody>{% for p in untaxed %}<tr>
+    <td><a href="{{ ROOT }}/security/{{ p.security.symbol }}">{{ p.security.symbol }}</a></td><td class="num">{{ p.shares | fmt('qty') }}</td>
+    <td class="num">{{ p.untaxed_cost_eur | fmt('eur') }}</td><td class="num">{{ p.avg_cost_eur | fmt('eur') }}</td><td class="num">{{ p.tax_avg_cost_eur | fmt('eur') }}</td></tr>{% endfor %}</tbody>
+</table></div>
+{% endif %}

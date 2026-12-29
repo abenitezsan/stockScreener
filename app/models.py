@@ -288,11 +288,11 @@ class WatchlistItem(Base):
 
 
 class Transaction(Base):
-    """Compra o venta de un usuario."""
+    """Compra, venta o entrega de acciones liberadas (`bonus`: dividendo en acciones)."""
 
     __tablename__ = "transactions"
     __table_args__ = (
-        CheckConstraint("kind IN ('buy', 'sell')", name="kind"),
+        CheckConstraint("kind IN ('buy', 'sell', 'bonus')", name="kind"),
         CheckConstraint("quantity > 0", name="quantity_positive"),
         UniqueConstraint("user_id", "external_id"),
         Index(None, "user_id", "security_id", "trade_date"),
