@@ -35,9 +35,9 @@ def create_scheduler() -> BackgroundScheduler:
     scheduler = BackgroundScheduler(
         timezone=tz, job_defaults={"coalesce": True, "max_instances": 1, "misfire_grace_time": 3600}
     )
-    # Cotizaciones cada 20 min con alguna bolsa abierta (Europa 9-17:30, América 15:30-22 h)
+    # Divisas y precios cada 20 min con alguna bolsa abierta (Europa 9-17:30, América 15:30-22 h)
     scheduler.add_job(
-        _run(jobs.refresh_quotes),
+        _run(jobs.intraday),
         "cron",
         day_of_week="mon-fri",
         hour="9-22",

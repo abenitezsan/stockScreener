@@ -417,6 +417,17 @@ def refresh_dividend_dates(
 # --- Agrupaciones que usa el planificador -----------------------------------------
 
 
+def intraday(session: Session, provider: MarketDataProvider | None = None) -> int:
+    """Divisas y cotizaciones durante la sesión, para valorar la cartera al cambio del momento.
+    Si fallan las divisas se sigue con las cotizaciones, usando el último cambio conocido."""
+    try:
+        refresh_fx(session, provider)
+    except Exception:
+        session.rollback()
+        log.exception("No se pudieron actualizar los tipos de cambio")
+    return refresh_quotes(session, provider)
+
+
 def nightly(session: Session) -> None:
     refresh_fx(session)
     refresh_profiles(session)  # antes que el histórico: fija la divisa de cotización
