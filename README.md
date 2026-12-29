@@ -36,8 +36,8 @@ usa la última cotización y el último tipo de cambio (USD, GBP y demás se pas
   (en EUR), y por país del valor. Informativo: no sustituye al certificado del bróker.
 - **Operaciones:** compras, ventas y dividendos guardados, con borrado.
 - **Añadir e importar:**
-  - **PDFs de HeyTrade** (subida manual, varios a la vez): «Confirmación de operación» y
-    «Confirmación del abono». Se leen con `app/heytrade.py` (plantillas fijas, campos por
+  - **PDFs de HeyTrade** (subida manual, varios a la vez): «Confirmación de operación»,
+    «Confirmación del abono» y «Confirmación del evento financiero» (Equiparación). Se leen con `app/heytrade.py` (plantillas fijas, campos por
     etiqueta) y los repetidos se ignoran (hash del PDF y comparación por contenido). Si el ISIN no
     corresponde a ningún valor, se pide el ticker de Yahoo una vez (si el valor no está en el
     universo, se da de alta y se descargan sus datos en segundo plano).
@@ -48,10 +48,18 @@ usa la última cotización y el último tipo de cambio (USD, GBP y demás se pas
   - **Compra, venta o dividendo cobrado manuales** (con bruto y retenciones en origen y destino),
     también desde la ficha del valor (bloque **Mi posición**).
 
+**Dividendos en acciones:** la *Equiparación* (las acciones nuevas pasan de su ISIN provisional al
+definitivo) se trata como cobrar el dividendo y reinvertirlo: las «Acciones liberadas» entran con el
+precio de cierre del día de entrega como coste, y ese valor cuenta como dividendo cobrado sin
+retención. El PDF no trae el precio: se pide a Yahoo el de esa fecha; si no responde, se usa el último
+cierre semanal guardado y se avisa. Se puede corregir en *Operaciones*. No entra en el resumen fiscal
+(no tributa hasta vender); la pestaña *Fiscal* muestra aparte el coste medio fiscal, con esas acciones
+a 0 €. Otros eventos financieros (asignación de derechos, canjes, splits) se rechazan con un aviso.
+
 Los dividendos **no se añaden solos**: entran por PDF de HeyTrade o a mano. La proyección es solo una
 previsión y no genera cobros.
 
-Plantillas reconocidas: compra y dividendo nacional (con ejemplos reales). La **venta** y el
+Plantillas reconocidas: compra, dividendo nacional y equiparación (con ejemplos reales). La **venta** y el
 **dividendo extranjero** (retención en origen) se han supuesto con las mismas etiquetas y no están
 verificados con un PDF real. Los tests usan el texto de los PDFs sin datos personales
 (`tests/fixtures/heytrade/`).

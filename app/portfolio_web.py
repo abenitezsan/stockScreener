@@ -253,7 +253,7 @@ def _page(
         ctx["by_currency"] = portfolio.allocation(open_rows, lambda p: p.security.currency)
     if tab == "dividendos":
         ctx["projection"] = portfolio.project_dividends(session, open_rows)
-        ctx["received"] = portfolio.tax_summary(session, user.id)
+        ctx["received"] = portfolio.tax_summary(session, user.id, in_kind=True)
         ctx["imported_dividends"] = portfolio.imported_dividends_eur(session, user.id)
         ctx["calendar"] = cal = portfolio.dividend_calendar(
             session, user.id, ctx["projection"], start, month
@@ -261,6 +261,7 @@ def _page(
         ctx["div_chart"] = _div_chart(cal)
     if tab == "fiscal":
         ctx["years"] = portfolio.tax_summary(session, user.id)
+        ctx["untaxed"] = [p for p in open_rows if p.untaxed_cost_eur > 0]
         ctx["imported_dividends"] = portfolio.imported_dividends_eur(session, user.id)
     if tab == "importar":
         ctx["pending"] = portfolio.pending_summary(session, user.id)
@@ -304,6 +305,7 @@ def portfolio_page(
         "op": "Operación guardada.",
         "pos": "Posición eliminada.",
         "avg": "Precio medio actualizado.",
+        "bonus": "Valor de las acciones liberadas actualizado.",
         "contrib": "Aportación guardada.",
         "dca": "DCA guardado.",
         "deleted": "Eliminado.",
@@ -698,6 +700,10 @@ def _delete(session, user, model, row_id: int):
             portfolio._simulate(others)
         except portfolio.PortfolioError as exc:
             return str(exc)
+        # Las acciones liberadas y su dividendo en especie salen del mismo PDF: van juntos
+        pay = portfolio.scrip_payment(session, row)
+        if pay is not None:
+            session.delete(pay)
     session.delete(row)
     session.commit()
     return ""
@@ -711,7 +717,28 @@ def delete_transaction(request: Request, tx_id: int, session: DbSession, user: P
     return RedirectResponse(f"{ROOT}/portfolio?tab=operaciones&done=deleted", status_code=303)
 
 
+@router.post("/portfolio/transactions/{tx_id}/value", response_class=HTMLResponse)
+def edit_bonus_value(
+    request: Request,
+    tx_id: int,
+    session: DbSession,
+    user: PortfolioUser,
+    value: str = Form(...),
+):
+    tx = session.get(Transaction, tx_id)
+    if tx is None or tx.user_id != user.id:
+        raise HTTPException(404)
+    try:
+        portfolio.set_bonus_value(session, tx, _money(value, "Valor"))
+    except portfolio.PortfolioError as exc:
+        return _page(request, session, user, "operaciones", errors=[str(exc)], status=400)
+    return RedirectResponse(f"{ROOT}/portfolio?tab=operaciones&done=bonus", status_code=303)
+
+
 @router.post("/portfolio/dividends/{pay_id}/delete")
 def delete_dividend(pay_id: int, session: DbSession, user: PortfolioUser):
+    pay = session.get(DividendPayment, pay_id)
+    if pay is not None and pay.user_id == user.id and pay.source == "scrip":
+        raise HTTPException(400, "Es un dividendo en acciones: borra sus acciones liberadas")
     _delete(session, user, DividendPayment, pay_id)
     return RedirectResponse(f"{ROOT}/portfolio?tab=operaciones&done=deleted", status_code=303)

@@ -364,9 +364,9 @@ def recompute_valuations(session: Session, symbols: Sequence[str] | None = None)
 
 
 def held_securities(session: Session) -> list[Security]:
-    """Valores que alguien tiene en cartera (acciones compradas menos vendidas > 0)."""
+    """Valores que alguien tiene en cartera (acciones compradas o liberadas menos vendidas > 0)."""
     net = func.sum(
-        case((Transaction.kind == "buy", Transaction.quantity), else_=-Transaction.quantity)
+        case((Transaction.kind == "sell", -Transaction.quantity), else_=Transaction.quantity)
     )
     ids = select(Transaction.security_id).group_by(Transaction.security_id).having(net > 0)
     return list(
