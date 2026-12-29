@@ -265,6 +265,7 @@ def _page(
         ctx["imported_dividends"] = portfolio.imported_dividends_eur(session, user.id)
     if tab == "importar":
         ctx["pending"] = portfolio.pending_summary(session, user.id)
+        ctx["unknown_tickers"] = portfolio.unknown_tickers(session, user.id)
         ctx["mailbox_on"] = mailbox.configured()
         ctx["mailbox"] = mailbox.STATUS
     if tab == "operaciones":
@@ -355,6 +356,8 @@ def set_isin(
     isin: str = Form(...),
     symbol: str = Form(...),
 ):
+    previous = portfolio.find_security(session, isin)
+    old_symbol = previous.symbol if previous else ""
     try:
         security = portfolio.assign_isin(session, isin, symbol)
     except portfolio.PortfolioError as exc:
@@ -364,7 +367,9 @@ def set_isin(
     # Los PDFs que esperaban este ticker (p. ej. los del buzón) se procesan ya
     results = portfolio.process_pending(session, user.id, isin.strip().upper())
     notice = f"{isin.strip().upper()} asignado a {security.symbol}."
-    if results:
+    if old_symbol and old_symbol != security.symbol:
+        notice += f" Los movimientos que estaban en {old_symbol} han pasado a {security.symbol}."
+    elif results:
         notice += f" Se han procesado {len(results)} documentos pendientes."
     else:
         notice += " Si tienes PDFs de este valor, vuelve a subirlos."
