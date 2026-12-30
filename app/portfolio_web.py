@@ -311,6 +311,7 @@ def portfolio_page(
         "dca": "DCA guardado.",
         "deleted": "Eliminado.",
         "isin": "ISIN asignado.",
+        "share": "Ya has entrado, pero el PDF no se ha guardado: vuelve a compartirlo.",
     }.get(done, "")
     return _page(
         request,
@@ -325,6 +326,14 @@ def portfolio_page(
     )
 
 
+@router.get("/portfolio/share")
+def share_without_files(user: PortfolioUser):
+    """Se llega aquí al entrar después de compartir un PDF sin sesión: el fichero se ha perdido."""
+    return RedirectResponse(f"{ROOT}/portfolio?tab=importar&done=share", status_code=303)
+
+
+# /portfolio/share es el destino de «Compartir» en Android (manifest web y APK)
+@router.post("/portfolio/share", response_class=HTMLResponse)
 @router.post("/portfolio/upload", response_class=HTMLResponse)
 async def upload_pdfs(
     request: Request,

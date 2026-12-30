@@ -139,6 +139,25 @@ propio cliente OAuth* de Claude): `python -m app.cli mcp-client` da un `client_i
 Configuración (`.env`): `PUBLIC_URL` (URL https pública, recomendable), `MCP_ENABLED` y
 `MCP_USERS` (emails que pueden conectar; vacío = todos, cada uno con sus datos).
 
+## App Android
+
+La web se puede usar como app de dos formas, con las mismas funciones:
+
+- **Sin APK:** en Chrome, *⋮ → Añadir a pantalla de inicio → Instalar*. Necesita HTTPS.
+- **APK** (`android/`): una *Trusted Web Activity*, que abre `https://tabkiper.com/stockscreener/`
+  a pantalla completa con el motor de Chrome. No tiene pantallas propias, así que los cambios de la
+  web llegan sin reinstalarla. Android 8 o posterior.
+
+**Compartir PDFs:** en Gmail o Archivos, *Compartir → Stock Screener* con uno o varios PDFs de
+HeyTrade los importa en la cartera (como la subida manual; 5 MB en total por envío, el límite de
+nginx). Si la sesión ha caducado, pide entrar y hay que volver a compartirlos.
+
+**Sin conexión** solo se ve un aviso: no se guarda ningún dato de la cartera en el móvil.
+
+La APK la compila el workflow **APK Android** de GitHub Actions al cambiar `android/`, o a mano con
+*Run workflow*; se descarga en *Artifacts*. La clave de firma y la puesta en marcha, en
+[deploy/README.md](deploy/README.md#app-android).
+
 ## Cuentas de usuario
 
 - El **screener y la ficha de cada valor son públicos**. El **seguimiento** y la **cartera** son

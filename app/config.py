@@ -57,6 +57,10 @@ class Settings(BaseSettings):
     # solo ve su propia cartera).
     mcp_users: str = ""
 
+    # App Android (ver README, «App Android»): huella SHA-256 del certificado que firma la APK
+    # (varias, separadas por comas). Vacía: no se publica assetlinks.json.
+    android_cert_sha256: str = ""
+
     # Descarga de datos
     # Caché de yfinance (cookies de sesión con Yahoo y zonas horarias). Sin ella, yfinance se
     # vuelve a autenticar en cada petición. En Docker: /data/.cache (persiste entre reinicios).

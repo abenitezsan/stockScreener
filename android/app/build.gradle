@@ -1,0 +1,48 @@
+// APK de Stock Screener: Trusted Web Activity que abre la web publicada, sin código propio.
+// La dirección de la web está en src/main/res/values/strings.xml.
+plugins {
+    id 'com.android.application'
+}
+
+// Firma de publicación: la pasa el workflow «APK Android» con los secretos del repositorio.
+// Sin ella se firma con la clave de depuración de la máquina que compila.
+def keystore = System.getenv('ANDROID_KEYSTORE_FILE')
+
+android {
+    namespace 'com.tabkiper.stockscreener'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'com.tabkiper.stockscreener' // igual que ANDROID_PACKAGE en app/pwa.py
+        minSdk 26
+        targetSdk 36
+        versionCode((System.getenv('VERSION_CODE') ?: '1') as Integer)
+        versionName "1.0.${System.getenv('VERSION_CODE') ?: '0'}"
+    }
+
+    signingConfigs {
+        if (keystore) {
+            release {
+                storeFile file(keystore)
+                storePassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('ANDROID_KEY_ALIAS') ?: 'stockscreener'
+                keyPassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig keystore ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.8.0'
+}
