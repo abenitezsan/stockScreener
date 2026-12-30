@@ -17,6 +17,7 @@ from app.mcp_server import router as mcp_router
 from app.models import User
 from app.oauth import router as oauth_router
 from app.portfolio_web import router as portfolio_router
+from app.pwa import router as pwa_router
 from app.web import ROOT, LoginRequired, router
 
 
@@ -63,6 +64,7 @@ app.include_router(portfolio_router)
 app.include_router(oauth_router)
 app.include_router(mcp_router)
 app.include_router(claude_router)
+app.include_router(pwa_router)
 
 
 @app.exception_handler(LoginRequired)

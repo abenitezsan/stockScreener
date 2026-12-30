@@ -8,6 +8,11 @@
   <link rel="stylesheet" href="{{ ROOT }}/static/app.css?v={{ ASSET_V }}">
   <script src="{{ ROOT }}/static/vendor/htmx-2.0.4.min.js" defer></script>
   <script src="{{ ROOT }}/static/app.js?v={{ ASSET_V }}" defer></script>
+  <link rel="manifest" href="{{ ROOT }}/manifest.webmanifest">
+  <link rel="icon" type="image/png" href="{{ ROOT }}/static/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="{{ ROOT }}/static/icons/apple-touch-icon.png">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#13171f" media="(prefers-color-scheme: dark)">
   {% block head %}{% endblock %}
 </head>
 <body data-root="{{ ROOT }}">

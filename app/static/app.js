@@ -130,3 +130,9 @@ document.addEventListener("click", (event) => {
   url.searchParams.set("mes", key);
   history.replaceState(null, "", url);
 });
+
+// --- App instalable: página «sin conexión» (solo con HTTPS) ---------------------------------
+if ("serviceWorker" in navigator) {
+  const root = document.body.dataset.root || "";
+  navigator.serviceWorker.register(`${root}/sw.js`, { scope: `${root}/` }).catch(() => {});
+}

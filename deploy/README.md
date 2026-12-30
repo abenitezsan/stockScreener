@@ -237,6 +237,45 @@ Después, en claude.ai: *Configuración → Conectores → Añadir conector pers
 *Permitir*. La página `https://tabkiper.com/stockscreener/claude` muestra las apps conectadas, el
 historial de consultas y los análisis guardados.
 
+## App Android
+
+La APK (carpeta `android/`, ver el README principal) solo oculta la barra del navegador si
+`https://tabkiper.com/.well-known/assetlinks.json` contiene la huella del certificado que la firma.
+Lo genera stockscreener y `conf.d/default.conf` lo publica en la raíz del dominio. Si algún día
+tabbito tiene su propia app Android, habrá que juntar las dos entradas en ese fichero.
+
+Una sola vez:
+
+**1. Crear la clave de firma** (en el VPS, con Docker; pide una contraseña):
+
+```bash
+mkdir -p ~/android-key && cd ~/android-key && chmod 700 .
+docker run --rm -it -v "$PWD:/k" eclipse-temurin:17 keytool -genkeypair -keystore /k/release.jks -alias stockscreener -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Stock Screener"
+sudo base64 -w0 release.jks; echo
+```
+
+Guarda una copia de `release.jks` y de la contraseña fuera del VPS. Sin ellas no se puede
+actualizar la app instalada: habría que desinstalarla y cambiar la huella.
+
+**2. Secretos en GitHub** (*Settings → Secrets and variables → Actions*):
+`ANDROID_KEYSTORE_BASE64` (la salida de `base64`) y `ANDROID_KEYSTORE_PASSWORD`.
+
+**3. Compilar:** *Actions → APK Android → Run workflow*. El resumen de la ejecución muestra la línea
+`ANDROID_CERT_SHA256=…` y en *Artifacts* está la APK.
+
+**4. Publicar la huella:** añade esa línea al `.env` de stockscreener, copia
+`conf.d/default.conf` a `/home/debian/edge/conf.d/` y aplica los cambios:
+
+```bash
+cd /home/debian/stockscreener && docker compose pull && docker compose up -d
+cd /home/debian/edge && docker compose exec nginx nginx -t && docker compose exec nginx nginx -s reload
+curl -s https://tabkiper.com/.well-known/assetlinks.json; echo     # debe salir la huella
+```
+
+**5. Instalar la APK** en el móvil. Hazlo después del paso 4: Chrome recuerda un tiempo el resultado
+de la comprobación. Si aun así aparece la barra del navegador, borra los datos de la app o
+reinstálala.
+
 ## Notas
 
 - **Sin autenticación en el proxy** (salvo `mon.tabkiper.com`, ver arriba). El proxy no pide contraseña: tabbito usa la suya propia, y
