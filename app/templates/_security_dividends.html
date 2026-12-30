@@ -1,0 +1,31 @@
+{% set d = my_dividends %}
+{% if position.is_open %}
+<details open><summary>Dividendos pendientes · próximos 12 meses: {{ d.pending_eur | fmt('eur') }} brutos</summary>
+  {% if d.pending %}
+  <div class="scroll-x"><table class="striped div-list">
+    <thead><tr><th>Fecha ex</th><th>Cobro previsto</th><th class="num">Bruto</th></tr></thead>
+    <tbody>{% for i in d.pending %}<tr>
+      <td>{% if i.estimated and i.pay_estimated %}<span title="Fecha estimada con el calendario del año anterior">≈ </span>{% endif %}{{ i.ex_date.strftime('%d/%m/%Y') if i.ex_date else '–' }}</td>
+      <td>{% if i.pay_estimated %}<span title="Fecha estimada: fecha ex + retraso habitual">≈ </span>{% endif %}{{ i.pay_date.strftime('%d/%m/%Y') }}{% if i.pay_date < today %}<br><span class="tag pending">Sin cobro registrado</span>{% endif %}</td>
+      <td class="num">{% if i.estimated %}<span title="Importe estimado con el calendario del año anterior">≈ </span>{% endif %}{{ i.gross_eur | fmt('eur') }}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  <p class="muted"><small>≈ = estimado: se repite el calendario del último año con el dividendo actual y tus acciones de hoy, al cambio actual.</small></p>
+  {% elif d.no_calendar %}<p class="muted">Se conoce el dividendo anual, pero no las fechas de sus pagos.</p>
+  {% else %}<p class="muted">No hay pagos previstos.</p>{% endif %}
+</details>
+{% endif %}
+{% if d.received or d.imported_eur %}
+<details><summary>Dividendos cobrados · {{ position.dividends_gross_eur | fmt('eur') }} brutos</summary>
+  {% if d.received %}
+  <div class="scroll-x"><table class="striped div-list">
+    <thead><tr><th>Fecha ex</th><th>Cobro</th><th class="num">Bruto</th><th class="num">Neto</th></tr></thead>
+    <tbody>{% for i in d.received %}<tr>
+      <td>{{ i.ex_date.strftime('%d/%m/%Y') if i.ex_date else '–' }}</td><td>{{ i.pay_date.strftime('%d/%m/%Y') }}</td>
+      <td class="num">{{ i.gross_eur | fmt('eur') }}</td><td class="num">{{ i.net_eur | fmt('eur') }}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  {% endif %}
+  {% if d.imported_eur %}<p class="muted"><small>Incluye {{ d.imported_eur | fmt('eur') }} importados con la posición, sin fechas.</small></p>{% endif %}
+</details>
+{% endif %}
