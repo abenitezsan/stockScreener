@@ -1684,6 +1684,47 @@ def dividend_calendar(
     )
 
 
+@dataclass
+class SecurityDividends:
+    """Dividendos de un solo valor en la cartera del usuario (bloque «Mi posición» de su ficha)."""
+
+    pending: list[DividendItem]  # próximos 12 meses, por fecha de cobro
+    pending_eur: float
+    no_calendar: bool  # se conoce el dividendo anual, pero no sus fechas
+    received: list[DividendItem]  # del más reciente al más antiguo
+    imported_eur: float  # cobrado antes de usar la app, sin fechas
+
+
+def security_dividends(session: Session, user_id: int, position: Position) -> SecurityDividends:
+    """Calendario previsto y cobros de un valor, con los mismos criterios que `dividend_calendar`."""
+    projection = project_dividends(session, [position])
+    calendar = dividend_calendar(session, user_id, projection)
+    pending = [i for m in calendar.months for i in m.items if not i.paid]
+    received, imported = [], 0.0
+    for pay in session.scalars(
+        select(DividendPayment)
+        .where(
+            DividendPayment.user_id == user_id,
+            DividendPayment.security_id == position.security.id,
+        )
+        .order_by(DividendPayment.pay_date.desc(), DividendPayment.id.desc())
+    ):
+        gross, net = float(pay.gross * pay.fx_rate), float(pay.net_base)
+        if pay.source == "import":
+            imported += gross
+        else:
+            received.append(
+                DividendItem(position.security, pay.ex_date, pay.pay_date, gross, net, paid=True)
+            )
+    return SecurityDividends(
+        pending=pending,
+        pending_eur=sum(m.pending for m in calendar.months),
+        no_calendar=bool(projection.estimated) and projection.total_eur > 0,
+        received=received,
+        imported_eur=imported,
+    )
+
+
 # --- Resumen fiscal ------------------------------------------------------------------------
 
 

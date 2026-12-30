@@ -489,6 +489,7 @@ def render_security(
         .where(DividendEvent.security_id == sec.id)
         .order_by(DividendEvent.ex_date)
     ).all()
+    position = portfolio.position_for(session, user.id, sec.id) if user else None
     return templates.TemplateResponse(
         request,
         "security.html",
@@ -499,7 +500,10 @@ def render_security(
             "settings": get_settings(),
             "chart_data": _chart_data(row, closes, dividends),
             "hard_reasons": hard_flag_reasons(session, sec, row),
-            "position": portfolio.position_for(session, user.id, sec.id) if user else None,
+            "position": position,
+            "my_dividends": portfolio.security_dividends(session, user.id, position)
+            if position
+            else None,
             "ai_notes": session.scalars(
                 select(AiNote)
                 .where(AiNote.user_id == user.id, AiNote.security_id == sec.id)

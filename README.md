@@ -50,6 +50,9 @@ usa la última cotización y el último tipo de cambio (USD, GBP y demás se pas
   - **Compra, venta o dividendo cobrado manuales** (con bruto y retenciones en origen y destino),
     también desde la ficha del valor (bloque **Mi posición**).
 
+En la ficha de cada valor, **Mi posición** muestra también su calendario de dividendos: los pagos
+pendientes de los próximos 12 meses (≈ = estimado) y los ya cobrados.
+
 **Dividendos en acciones:** la *Equiparación* (las acciones nuevas pasan de su ISIN provisional al
 definitivo) se trata como cobrar el dividendo y reinvertirlo: las «Acciones liberadas» entran con el
 precio de cierre del día de entrega como coste, y ese valor cuenta como dividendo cobrado sin

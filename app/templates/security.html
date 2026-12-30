@@ -32,6 +32,7 @@
     <article><div class="label">Dividendo anual</div><div class="value">{{ q.annual_dividend_eur | fmt('eur') }}</div></article>
     <article><div class="label">Yield on cost</div><div class="value">{{ q.yoc | fmt('pct') }}</div></article>
   </div>
+  {% include "_security_dividends.html" %}
   {% else %}<p class="muted">No tienes este valor en cartera.</p>{% endif %}
   <details><summary>Añadir compra o venta</summary>
     {% with sec_symbol=sec.symbol, sec_currency=sec.currency %}{% include "_portfolio_tx_form.html" %}{% endwith %}

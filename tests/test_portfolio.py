@@ -457,6 +457,77 @@ def test_fix_mistyped_ticker(client, monkeypatch):
             s.commit()
 
 
+def test_security_dividend_calendar(client):
+    """La ficha de un valor lista solo sus pagos: los pendientes y los ya cobrados."""
+    from app.config import today
+
+    user = _user(client, "ficha-div@example.com")
+    with _db() as s:
+        aaa, bbb = _sec(s, "AAA"), _sec(s, "BBB.MC")
+        for sec in (aaa, bbb):
+            portfolio.add_transaction(
+                s,
+                user.id,
+                sec,
+                kind="buy",
+                trade_date=date(2026, 1, 5),
+                quantity=D(10),
+                total_eur=D(500),
+            )
+
+        def dividends():
+            return portfolio.security_dividends(
+                s, user.id, portfolio.position_for(s, user.id, aaa.id)
+            )
+
+        before = dividends()
+        assert before.pending and before.received == []
+        assert {i.security.symbol for i in before.pending} == {"AAA"}
+        assert before.pending == sorted(before.pending, key=lambda i: i.pay_date)
+        assert before.pending_eur == pytest.approx(sum(i.gross_eur for i in before.pending))
+
+        # Al registrar el primer pago pasa de pendiente a cobrado
+        first = before.pending[0]
+        common = {"shares": D(10), "currency": "EUR"}
+        portfolio.add_received_dividend(
+            s,
+            user.id,
+            aaa,
+            pay_date=today(),
+            gross=D(4),
+            ex_date=min(first.ex_date, today()),
+            **common,
+        )
+        portfolio.add_received_dividend(
+            s, user.id, aaa, pay_date=date(2026, 1, 6), gross=D(30), source="import", **common
+        )
+        after = dividends()
+        assert [i.gross_eur for i in after.received] == [4] and after.imported_eur == 30
+        assert len(after.pending) == len(before.pending) - (
+            abs((first.pay_date - today()).days) <= portfolio.PAID_MATCH_DAYS
+            or first.ex_date <= today()
+        )
+        page = client.get("/security/AAA").text
+        assert "Dividendos pendientes" in page and "Cobro previsto" in page
+        assert "importados con la posición" in page
+
+        # Vendida del todo: quedan los cobros, sin pagos previstos
+        portfolio.add_transaction(
+            s,
+            user.id,
+            aaa,
+            kind="sell",
+            trade_date=today(),
+            quantity=D(10),
+            total_eur=D(600),
+        )
+        assert dividends().pending == [] and len(dividends().received) == 1
+        page = client.get("/security/AAA").text
+        assert "Dividendos pendientes" not in page and "Dividendos cobrados" in page
+    # Sin sesión o sin el valor en cartera no aparece
+    assert "Dividendos pendientes" not in client.get("/security/DDD").text
+
+
 def test_pages_and_forms(client):
     _user(client, "web@example.com")
     r = client.post(
